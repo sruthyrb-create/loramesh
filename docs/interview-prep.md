@@ -261,3 +261,20 @@ readiness; first request routed `affinity` (adapter not yet resident), served by
 - *Symptom:* applying an unrelated change reported `deployment ... configured`: the manifest's `replicas: 1` reset KEDA's
   replica count, briefly dropping back to the single-worker setup that caused the outage in #26.
 - *Fix:* removed `replicas` from the Deployment manifest; when an HPA/KEDA manages scaling, it must be the only owner of that field.
+
+**28. Autoscaling verified on a real cluster: 2 → 3 → 2 workers**
+- Under load, KEDA read 72 in-flight per worker (target 4) and added a 3rd worker within ~6 s of the reading;
+  ready 18 s later and served traffic. Scaled back to 2 about 5 min after load ended (300 s stabilization window), via graceful drain.
+
+**29. Overload beyond max replicas: backpressure, not collapse**
+- 25 req/s x 200 tokens = ~5,000 tok/s offered vs ~620 tok/s capacity at the 3-replica cap (KEDA wanted ~36).
+- Metric plateaued at exactly 72 = 8 running + 64 queued per worker (all queues full); extra requests got 429 → gateway retry → 503.
+  Only 417/2,252 OK, and successful ones waited 26 s p50 for the first token.
+- Lesson: a 64-deep queue turns overload into huge waits (Little's law: wait ≈ queue / throughput). A smaller MAX_QUEUE rejects
+  sooner but keeps accepted requests fast; size it from the latency target.
+
+**30. The load test broke, not the cluster**
+- `kubectl port-forward` died mid-test (it tunnels everything to one pod through the API server); 826 requests failed client-side
+  and the metric fell to 0. Port-forward is a debug tool; load tests should run inside the cluster against the Service.
+- The traffic that did get through: TTFT p50 21 ms, 1.5 in-flight per worker → below the scale threshold. Choosing the
+  threshold needs a measured sweep between "too light" (8 rps x 60 tok) and "far too heavy" (25 rps x 200 tok).
