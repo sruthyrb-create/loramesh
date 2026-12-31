@@ -285,3 +285,27 @@ readiness; first request routed `affinity` (adapter not yet resident), served by
 - TTFT p50 138 ms but p99 24 s: offered ~1,160 tok/s vs ~790 capacity, so a queue built while the 3rd replica came up.
   The p50/p99 gap is the cost of scale-up lag; fixes: scale earlier (lower threshold), keep warm headroom, or more max replicas.
 - Client-side inter-token latency showed 0.04 ms p50 because the proxy coalesces SSE chunks; use the worker's own ITL histogram.
+
+**32. "configured" on every apply, but nothing changed**
+- `kubectl apply` reported the PDB as `configured` every time; `kubectl diff` (asks the server what would actually change) showed
+  nothing. A cosmetic quirk. Lesson: check the real difference instead of trusting the message.
+
+## 8. Helm chart (deploy/helm/loramesh)
+
+**33. Packaged the Kubernetes setup as a Helm chart**
+- Values layering (values.yaml → values-kind.yaml / values-gpu.yaml → --set); optional pieces as switches (GPU, PVC, HPA,
+  ServiceMonitors, each KEDA trigger); release-prefixed names + instance-scoped selectors so two releases can share a namespace.
+- No `replicas` when KEDA is on (lesson #27); `checksum/config` pod annotation so config changes roll pods automatically;
+  adapter PVC kept on uninstall; `helm test` pod sends a completion through the gateway Service.
+- Validation: helm lint --strict, kubeconform 11/11 (kind) and 12/12 (GPU), field-by-field match with the Kustomize setup that ran.
+- **Bug caught by kubeconform:** pod labels listed `app.kubernetes.io/instance` twice; Python's YAML loader silently kept one,
+  so my own comparison missed it. Strict parsers catch what lenient ones hide.
+- On the cluster: install ready in 18 s, `helm test` passed in 3 s; upgrade `MAX_QUEUE=16` rolled both workers automatically
+  (zero downtime) while gateways were untouched; `helm rollback` restored 64 as a new revision 3.
+- Migration: Helm refuses to adopt objects created by `kubectl apply` (a safety feature) → removed the Kustomize deployment first.
+
+**34. OOM fault test on Kubernetes: 369/372 OK**
+- Injected 3 consecutive simulated CUDA OOMs into one worker under 6 req/s.
+- Worker shed one request per OOM, cut its batch size to 1 (AIMD), marked itself unhealthy → readiness false (gateway stopped
+  routing to it) → liveness failed 3x10 s → kubelet restarted it → ready again ~45 s after the fault.
+- Only the 3 deliberately shed requests failed; the other worker served everything else.

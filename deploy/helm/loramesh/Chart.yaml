@@ -1,0 +1,8 @@
+apiVersion: v2
+name: loramesh
+description: Elastic multi-LoRA LLM serving mesh — GPU workers, adapter-aware gateway, KEDA autoscaling
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords: [llm, lora, inference, keda, gpu]
+home: https://github.com/sruthyrb-create/loramesh

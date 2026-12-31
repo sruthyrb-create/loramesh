@@ -1,0 +1,13 @@
+# Headless Service: DNS returns one A record per READY worker pod -> gateway discovery + Prometheus scraping.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "loramesh.prefix" . }}-worker-headless
+  labels:
+    {{- include "loramesh.labels" . | nindent 4 }}
+    app.kubernetes.io/name: loramesh-worker
+spec:
+  clusterIP: None
+  selector:
+    {{- include "loramesh.workerSelector" . | nindent 4 }}
+  ports: [{name: http, port: 8000, targetPort: http}]

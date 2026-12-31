@@ -1,0 +1,33 @@
+# Laptop cluster (kind), CPU only: tiny model + 3 demo adapters baked into the image.
+#   docker build -f docker/Dockerfile.cpu-demo -t loramesh-worker-cpu:dev .
+#   docker build -f docker/Dockerfile.gateway  -t loramesh-gateway:dev .
+#   kind load docker-image loramesh-worker-cpu:dev loramesh-gateway:dev --name loramesh
+#   helm upgrade --install loramesh deploy/helm/loramesh -n loramesh --create-namespace -f deploy/helm/loramesh/values-kind.yaml
+config:
+  MODEL: "/app/artifacts/tiny-llama"
+  ADAPTER_DIR: "/app/artifacts/adapters"
+  LORA_SLOTS: "2"
+  LORA_TARGETS: "q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj"
+  QUANTIZATION: ""
+  MAX_BATCH: "8"
+  MAX_SEQ_LEN: "512"
+  ENABLE_FAULT_INJECTION: "1"
+
+worker:
+  image: {repository: loramesh-worker-cpu, tag: dev}
+  gpu: false
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {memory: 2Gi}
+  startupProbe: {failureThreshold: 30}
+  adapters:
+    pvc: {enabled: false}
+
+gateway:
+  image: {repository: loramesh-gateway, tag: dev}
+
+autoscaling:
+  minReplicas: 2        # 1 replica = ~16 s outage on pod replacement (interview-prep #26)
+  maxReplicas: 3
+  inflightPerReplica: "4"
+  gpuUtilPercent: ""    # no GPUs / DCGM on kind

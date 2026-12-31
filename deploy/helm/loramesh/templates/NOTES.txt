@@ -1,0 +1,20 @@
+LoRAMesh {{ .Chart.AppVersion }} installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+Watch it come up:
+  kubectl -n {{ .Release.Namespace }} get pods -w
+
+Smoke test (one request through the gateway, from inside the cluster):
+  helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
+
+Send requests from your machine (debugging only; port-forward is not for load tests):
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "loramesh.prefix" . }}-gateway 8080:{{ .Values.gateway.service.port }}
+  curl -s localhost:8080/v1/completions -H 'content-type: application/json' -d '{"prompt":"Hello","max_tokens":20,"adapter":"<name>"}'
+
+Load test from inside the cluster:
+  kubectl -n {{ .Release.Namespace }} run loadgen -i --rm --restart=Never --image={{ .Values.gateway.image.repository }}:{{ .Values.gateway.image.tag }} \
+    --command -- python - --url http://{{ include "loramesh.prefix" . }}-gateway --rps 5 --duration 60 < scripts/loadtest.py
+{{- if .Values.autoscaling.enabled }}
+
+Autoscaling: KEDA keeps {{ .Values.autoscaling.minReplicas }}-{{ .Values.autoscaling.maxReplicas }} workers:
+  kubectl -n {{ .Release.Namespace }} get scaledobject,hpa
+{{- end }}

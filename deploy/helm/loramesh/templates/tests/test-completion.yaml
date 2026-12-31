@@ -1,0 +1,31 @@
+{{- if .Values.tests.enabled }}
+# `helm test <release>`: sends one completion through the gateway Service and fails unless it returns text.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "loramesh.prefix" . }}-test-completion
+  labels:
+    {{- include "loramesh.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  containers:
+    - name: test
+      image: "{{ .Values.gateway.image.repository }}:{{ .Values.gateway.image.tag }}"
+      imagePullPolicy: {{ .Values.gateway.image.pullPolicy | default "IfNotPresent" }}
+      command:
+        - python
+        - -c
+        - |
+          import json, urllib.request
+          url = "http://{{ include "loramesh.prefix" . }}-gateway.{{ .Release.Namespace }}.svc:{{ .Values.gateway.service.port }}/v1/completions"
+          body = json.dumps({"prompt": "Hello", "max_tokens": 8, "temperature": 0}).encode()
+          req = urllib.request.Request(url, data=body, headers={"content-type": "application/json"})
+          with urllib.request.urlopen(req, timeout=60) as r:
+              d = json.loads(r.read())
+              print("served by", r.headers.get("x-served-by"), "->", repr(d["choices"][0]["text"]))
+              assert d["usage"]["completion_tokens"] > 0
+          print("OK")
+{{- end }}

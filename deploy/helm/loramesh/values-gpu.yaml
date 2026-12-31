@@ -1,0 +1,13 @@
+# Llama 3 8B, one GPU per pod. Defaults in values.yaml already target this; pick your card:
+#   T4 (16 GB, no bf16):   QUANTIZATION=nf4, DTYPE=float16          <- below
+#   L4 / A10G (24 GB):     QUANTIZATION="" (bf16 ≈ 15 GB), LORA_SLOTS/MAX_BATCH 8 to leave room for the KV cache
+# Memory budget math: docs/02-quantization-and-gpu-kernels.md
+config:
+  MODEL: "meta-llama/Meta-Llama-3-8B"
+  QUANTIZATION: "nf4"
+  DTYPE: "float16"
+worker:
+  image: {repository: ghcr.io/sruthyrb-create/loramesh-worker, tag: "0.1.0"}
+autoscaling:
+  minReplicas: 1        # each replica is a GPU: min replicas is a cost-vs-availability decision
+  maxReplicas: 4

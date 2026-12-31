@@ -1,0 +1,52 @@
+{{- with .Values.autoscaling }}
+{{- if .enabled }}
+{{- $ns := $.Release.Namespace }}
+# worker /metrics -> Prometheus <- KEDA (PromQL) -> HPA -> Deployment replicas.   Guide: docs/06-kubernetes-autoscaling.md
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "loramesh.prefix" $ }}-worker
+  labels:
+    {{- include "loramesh.labels" $ | nindent 4 }}
+spec:
+  scaleTargetRef: {name: {{ include "loramesh.prefix" $ }}-worker}
+  minReplicaCount: {{ .minReplicas }}
+  maxReplicaCount: {{ .maxReplicas }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: {{ .scaleUp.stabilizationWindowSeconds }}
+          policies: [{type: Pods, value: {{ .scaleUp.pods }}, periodSeconds: {{ .scaleUp.periodSeconds }}}]
+        scaleDown:
+          stabilizationWindowSeconds: {{ .scaleDown.stabilizationWindowSeconds }}
+          policies: [{type: Pods, value: {{ .scaleDown.pods }}, periodSeconds: {{ .scaleDown.periodSeconds }}}]
+  triggers:
+    - type: prometheus
+      name: inflight-per-replica
+      metadata:
+        serverAddress: {{ .prometheusAddress }}
+        query: sum(loramesh_queue_depth{namespace="{{ $ns }}"}) + sum(loramesh_running_requests{namespace="{{ $ns }}"})
+        threshold: {{ .inflightPerReplica | quote }}
+    {{- if .ttftP95Seconds }}
+    - type: prometheus
+      name: ttft-p95
+      metricType: Value
+      metadata:
+        serverAddress: {{ .prometheusAddress }}
+        query: histogram_quantile(0.95, sum by (le) (rate(loramesh_ttft_seconds_bucket{namespace="{{ $ns }}"}[2m])))
+        threshold: {{ .ttftP95Seconds | quote }}
+        ignoreNullValues: "true"
+    {{- end }}
+    {{- if .gpuUtilPercent }}
+    - type: prometheus
+      name: gpu-util
+      metricType: Value
+      metadata:
+        serverAddress: {{ .prometheusAddress }}
+        query: avg(DCGM_FI_DEV_GPU_UTIL{exported_namespace="{{ $ns }}"})
+        threshold: {{ .gpuUtilPercent | quote }}
+        ignoreNullValues: "true"
+    {{- end }}
+{{- end }}
+{{- end }}

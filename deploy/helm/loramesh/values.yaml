@@ -1,0 +1,96 @@
+# Default values = a GPU cluster running Llama 3 8B (same as deploy/k8s/base).
+# Environment files layered on top:  -f values-kind.yaml  (laptop, CPU tiny model)  |  -f values-gpu.yaml
+# Guide: docs/10-helm-chart.md
+
+# Prefix for every resource name. Defaults to the release name, so `helm install loramesh ...`
+# gives loramesh-worker, loramesh-gateway, loramesh-config, ...
+nameOverride: ""
+
+# Worker settings → ConfigMap → environment variables (see Settings in loramesh/worker.py).
+# Values must be strings.
+config:
+  MODEL: "meta-llama/Meta-Llama-3-8B"
+  ADAPTER_DIR: "/adapters"
+  LORA_SLOTS: "8"
+  LORA_MAX_RANK: "16"
+  LORA_TARGETS: "q_proj,k_proj,v_proj,o_proj"
+  QUANTIZATION: "nf4"
+  MAX_BATCH: "16"
+  MAX_SEQ_LEN: "2048"
+  MAX_QUEUE: "64"
+  PRELOAD_ADAPTERS: ""
+  LIVENESS_STALL_S: "60"
+  GRACEFUL_SHUTDOWN_S: "30"
+
+worker:
+  image:
+    repository: ghcr.io/sruthyrb-create/loramesh-worker
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  # Only used when autoscaling.enabled=false. With KEDA on, the chart omits `replicas`
+  # so the autoscaler is the only owner of that field (see interview-prep #27).
+  replicas: 1
+  gpu: true                     # request nvidia.com/gpu: 1 + GPU nodeSelector/toleration
+  resources:
+    requests: {cpu: "4", memory: 24Gi}
+    limits: {memory: 32Gi}
+  hfTokenSecret: hf-token       # optional Secret with key "token" (gated models such as Llama)
+  startupProbe: {periodSeconds: 10, failureThreshold: 90}   # up to 15 min for download + load
+  readinessProbe: {periodSeconds: 5, failureThreshold: 2}
+  livenessProbe: {periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+  drainTimeoutSeconds: 150      # preStop waits this long for in-flight requests
+  terminationGracePeriodSeconds: 200   # must exceed 3 s settle + drainTimeout + GRACEFUL_SHUTDOWN_S
+  modelCacheSizeLimit: 40Gi
+  shmSizeLimit: 2Gi
+  adapters:
+    pvc:
+      enabled: true             # shared adapter library; false = adapters baked into the image
+      size: 20Gi
+      accessModes: [ReadOnlyMany]
+      storageClassName: ""      # "" = cluster default
+  pdb:
+    enabled: true
+    minAvailable: 1
+
+gateway:
+  image:
+    repository: ghcr.io/sruthyrb-create/loramesh-gateway
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+  replicas: 2
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 512Mi}
+  env:
+    POLL_INTERVAL: "1.0"
+    RETRIES: "2"
+    BALANCE_EPS: "0.25"
+  service:
+    type: ClusterIP
+    port: 80
+  hpa:
+    enabled: true               # CPU-based; needs metrics-server (kind doesn't ship it)
+    minReplicas: 2
+    maxReplicas: 6
+    cpuUtilization: 70
+
+monitoring:
+  serviceMonitor:
+    enabled: true               # needs the Prometheus Operator CRDs (kube-prometheus-stack)
+    interval: 5s
+
+# KEDA ScaledObject for the workers. HPA takes the MAX over the triggers.
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 4
+  prometheusAddress: http://kps-kube-prometheus-prometheus.monitoring.svc:9090
+  inflightPerReplica: "6"       # AverageValue: desired = ceil(total in-flight / this)
+  ttftP95Seconds: "1.0"         # Value: desired = ceil(current * p95 / this); "" disables
+  gpuUtilPercent: "80"          # Value, DCGM GPU utilization; "" disables (no GPUs on kind)
+  scaleUp: {stabilizationWindowSeconds: 0, pods: 2, periodSeconds: 60}
+  scaleDown: {stabilizationWindowSeconds: 300, pods: 1, periodSeconds: 120}
+
+# `helm test` runs a pod that sends one completion through the gateway Service.
+tests:
+  enabled: true

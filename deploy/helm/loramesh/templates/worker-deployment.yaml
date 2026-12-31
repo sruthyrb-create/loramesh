@@ -1,0 +1,94 @@
+{{- $w := .Values.worker -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "loramesh.prefix" . }}-worker
+  labels:
+    {{- include "loramesh.labels" . | nindent 4 }}
+    app.kubernetes.io/name: loramesh-worker
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ $w.replicas }}
+  {{- end }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels:
+      {{- include "loramesh.workerSelector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "loramesh.workerSelector" . | nindent 8 }}
+        app.kubernetes.io/part-of: loramesh
+      annotations:
+        # Changing any config value changes this hash, which rolls the pods automatically.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      terminationGracePeriodSeconds: {{ $w.terminationGracePeriodSeconds }}
+      {{- if $w.gpu }}
+      nodeSelector:
+        nvidia.com/gpu.present: "true"
+      tolerations:
+        - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+      {{- end }}
+      containers:
+        - name: worker
+          image: "{{ $w.image.repository }}:{{ $w.image.tag }}"
+          imagePullPolicy: {{ $w.image.pullPolicy | default "IfNotPresent" }}
+          ports: [{name: http, containerPort: 8000}]
+          envFrom: [{configMapRef: {name: {{ include "loramesh.prefix" . }}-config}}]
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            {{- if $w.hfTokenSecret }}
+            - name: HF_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ $w.hfTokenSecret }}, key: token, optional: true}}
+            {{- end }}
+          resources:
+            requests:
+              {{- toYaml $w.resources.requests | nindent 14 }}
+              {{- if $w.gpu }}
+              nvidia.com/gpu: 1
+              {{- end }}
+            {{- if or $w.resources.limits $w.gpu }}
+            limits:
+              {{- with $w.resources.limits }}
+              {{- toYaml . | nindent 14 }}
+              {{- end }}
+              {{- if $w.gpu }}
+              nvidia.com/gpu: 1
+              {{- end }}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: {{ $w.startupProbe.periodSeconds | default 10 }}
+            failureThreshold: {{ $w.startupProbe.failureThreshold }}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: {{ $w.readinessProbe.periodSeconds }}
+            failureThreshold: {{ $w.readinessProbe.failureThreshold }}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: {{ $w.livenessProbe.periodSeconds }}
+            timeoutSeconds: {{ $w.livenessProbe.timeoutSeconds }}
+            failureThreshold: {{ $w.livenessProbe.failureThreshold }}
+          lifecycle:
+            preStop:
+              exec: {command: ["python", "-m", "loramesh.drain", "--port", "8000", "--timeout", "{{ $w.drainTimeoutSeconds }}"]}
+          volumeMounts:
+            {{- if $w.adapters.pvc.enabled }}
+            - {name: adapters, mountPath: /adapters, readOnly: true}
+            {{- end }}
+            - {name: model-cache, mountPath: /models}
+            - {name: dshm, mountPath: /dev/shm}
+      volumes:
+        {{- if $w.adapters.pvc.enabled }}
+        - name: adapters
+          persistentVolumeClaim: {claimName: {{ include "loramesh.prefix" . }}-adapters, readOnly: true}
+        {{- end }}
+        - name: model-cache
+          emptyDir: {sizeLimit: {{ $w.modelCacheSizeLimit }}}
+        - name: dshm
+          emptyDir: {medium: Memory, sizeLimit: {{ $w.shmSizeLimit }}}

@@ -1,0 +1,14 @@
+{{- if .Values.worker.pdb.enabled }}
+# Protects against voluntary evictions (node drains, upgrades) — NOT against `kubectl delete pod` or scale-down.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "loramesh.prefix" . }}-worker
+  labels:
+    {{- include "loramesh.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.worker.pdb.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "loramesh.workerSelector" . | nindent 6 }}
+{{- end }}
