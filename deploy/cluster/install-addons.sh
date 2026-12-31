@@ -17,19 +17,19 @@ helm repo update
 helm upgrade --install kps prometheus-community/kube-prometheus-stack -n monitoring --create-namespace \
   --set prometheus.prometheusSpec.serviceMonitorSelectorNilUsesHelmValues=false \
   --set prometheus.prometheusSpec.scrapeInterval=5s \
-  --set fullnameOverride=kps-kube-prometheus --wait
+  --set fullnameOverride=kps-kube-prometheus --wait --timeout 15m
 
 if [[ "$MODE" == gpu ]]; then
   # GPU Operator installs: driver (DaemonSet), container toolkit, device plugin (advertises nvidia.com/gpu),
   # GPU Feature Discovery (node labels), DCGM + dcgm-exporter (GPU metrics), MIG manager.
   # On GKE/EKS images that already ship the driver add: --set driver.enabled=false
   helm upgrade --install gpu-operator nvidia/gpu-operator -n gpu-operator --create-namespace \
-    --set dcgmExporter.serviceMonitor.enabled=true --wait
+    --set dcgmExporter.serviceMonitor.enabled=true --wait --timeout 15m
   kubectl get nodes -L nvidia.com/gpu.present,nvidia.com/gpu.product,nvidia.com/gpu.count
 fi
 
 # KEDA: turns Prometheus queries into HPA external metrics.
-helm upgrade --install keda kedacore/keda -n keda --create-namespace --wait
+helm upgrade --install keda kedacore/keda -n keda --create-namespace --wait --timeout 15m
 
 kubectl create namespace loramesh --dry-run=client -o yaml | kubectl apply -f -
 if [[ "$MODE" == gpu && -n "${HF_TOKEN:-}" ]]; then

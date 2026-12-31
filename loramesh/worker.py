@@ -113,7 +113,7 @@ class Worker:
     def ready(self) -> tuple:
         e = self.engine
         if e is None:
-            return False, "loading"
+            return False, (f"load failed: {self.load_error}" if self.load_error else "loading")
         if e.draining:
             return False, "draining"
         ok, why = self.live()

@@ -215,3 +215,35 @@ Logit-exact tests against Hugging Face and PEFT; KV-cache decode equals a full f
 **Interview question: "How do you know your fine-tune worked?"**
 Held-out test set with values never seen in training (new names, cities, departments), exact-match scoring,
 base-vs-adapter comparison on identical prompts.
+
+---
+
+## 7. Running on a real Kubernetes cluster (kind, 3 nodes, Prometheus + KEDA)
+
+**20. Worker pod restarted every 5 minutes and never became ready**
+- *Symptom:* worker `0/1`, RESTARTS climbing exactly every 5 min; gateways also `0/1`.
+- *Diagnosis:* `kubectl logs` → FileNotFoundError for model.safetensors; `kubectl describe` → "Startup probe failed: 503" x60;
+  `kubectl exec ... ls -la` → the file EXISTED but was `-rw-------` (owner-only, root).
+- *Root cause:* the image installed a newer transformers (5.27) that saves weights as 0600. Training ran as root at build time,
+  but the container runs as uid 1000 for security, so it couldn't read its own model. The error said "No such file" — misleading.
+- *Why every 5 min:* startupProbe = 30 checks x 10 s = 300 s, then kubelet restarts the container. Gateways waited because they
+  only report ready when a worker is ready (correct behaviour).
+- *Fix:* `chmod -R a+rX artifacts` in the Dockerfile. New pod ready in 11 s.
+- *Lesson:* build-as-root / run-as-non-root is a classic container bug that only shows up on a real cluster. Verify with `ls -la`
+  instead of trusting the error message.
+
+**21. The status endpoint said "loading" after loading had failed** — fixed readiness to report `load failed: <error>`.
+Error messages should say what actually happened.
+
+**22. Dockerfile layer order** — moved model training before `COPY loramesh/`, so code edits reuse the cached training layer
+(rebuild in seconds instead of ~5 minutes).
+
+**23. Same image tag doesn't redeploy** — after rebuilding `:dev`, the pod kept running until `kubectl rollout restart`.
+Production uses a unique tag per build (version or git commit).
+
+**24. Helm `--wait` default timeout (5 min) too short on a laptop** for kube-prometheus-stack's first image pulls → raised to 15 min.
+
+**25. Gateway HPA shows `cpu: <unknown>`** — kind has no metrics-server; CPU-based HPA needs it.
+
+**Observed:** zero-downtime rolling update (`maxUnavailable: 0`): the old pod was removed only after the new one passed
+readiness; first request routed `affinity` (adapter not yet resident), served by the worker pod by name.

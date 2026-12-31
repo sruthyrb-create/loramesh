@@ -1,19 +1,21 @@
-# CPU demo worker for kind/minikube on a laptop: tiny model + 3 adapters are built INTO the image.
+# CPU demo worker for kind/minikube: tiny model + 3 adapters are built INTO the image.
 FROM python:3.12-slim
-
 WORKDIR /app
 RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
-COPY requirements-worker.txt requirements-dev.txt ./
 RUN pip install --no-cache-dir transformers safetensors huggingface_hub fastapi "uvicorn[standard]" prometheus_client peft
 
-COPY loramesh/ loramesh/
+# Build the demo model + adapters BEFORE copying the app code: they only depend on scripts/,
+# so editing loramesh/*.py reuses this cached layer instead of re-training (~4 min saved per rebuild).
 COPY scripts/ scripts/
-# ~5 minutes on a laptop: pretrain the tiny base model, then train three PEFT adapters
+# Newer transformers writes .safetensors as 0600 (owner-only). Training runs as root but the app
+# runs as uid 1000, so make everything world-readable or the worker can't load its own model.
 RUN python scripts/make_tiny_model.py --out artifacts/tiny-llama && \
     for s in shout pirate count; do \
       python scripts/train_lora.py --base artifacts/tiny-llama --style $s --out artifacts/adapters/$s --steps 400; \
-    done
+    done && \
+    chmod -R a+rX artifacts
 
+COPY loramesh/ loramesh/
 ENV PYTHONUNBUFFERED=1 PORT=8000
 EXPOSE 8000
 RUN useradd -u 1000 app

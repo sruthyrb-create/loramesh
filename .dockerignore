@@ -1,0 +1,7 @@
+.git
+adapters/
+data/
+artifacts/
+logs/
+results/
+__pycache__/
