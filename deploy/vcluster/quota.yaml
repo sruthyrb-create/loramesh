@@ -1,0 +1,23 @@
+# Applied to each demo user's HOST namespace. vCluster runs every pod of the virtual cluster as a real pod
+# in this namespace, so these limits cap the whole demo environment (control plane + LoRAMesh + system pods).
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: demo-defaults
+spec:
+  limits:
+    - type: Container
+      defaultRequest: {cpu: 50m, memory: 64Mi}   # for containers that declare nothing (the quota requires values)
+      default: {memory: 512Mi}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: demo-quota
+spec:
+  hard:
+    pods: "12"
+    requests.cpu: "2"
+    requests.memory: 3Gi
+    limits.memory: 10Gi
+    persistentvolumeclaims: "2"

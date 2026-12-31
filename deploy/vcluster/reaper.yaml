@@ -1,0 +1,94 @@
+# Deletes expired demo environments. Every 2 minutes it lists namespaces labelled loramesh.dev/demo=true and deletes
+# those whose loramesh.dev/expires-at annotation (Unix time) has passed. Deleting the namespace removes the whole
+# virtual cluster: its control plane, its storage and every pod it synced.
+# Uses the gateway image (already on the nodes; has Python) and the Kubernetes API directly — no kubectl image needed.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: demo-reaper
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reaper
+  namespace: demo-reaper
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: demo-reaper
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [list, delete]       # least privilege: it can only list and delete namespaces
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: demo-reaper
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: demo-reaper}
+subjects:
+  - {kind: ServiceAccount, name: reaper, namespace: demo-reaper}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: reaper-script
+  namespace: demo-reaper
+data:
+  reap.py: |
+    import json, ssl, time, urllib.request
+    SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+    API = "https://kubernetes.default.svc"
+    token = open(f"{SA}/token").read()
+    ctx = ssl.create_default_context(cafile=f"{SA}/ca.crt")
+
+    def call(method, path):
+        req = urllib.request.Request(API + path, method=method, headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.urlopen(req, context=ctx, timeout=15) as r:
+            return json.loads(r.read())
+
+    now = time.time()
+    for ns in call("GET", "/api/v1/namespaces?labelSelector=loramesh.dev%2Fdemo%3Dtrue")["items"]:
+        name = ns["metadata"]["name"]
+        if ns.get("status", {}).get("phase") == "Terminating":
+            print(f"{name}: already terminating"); continue
+        exp = (ns["metadata"].get("annotations") or {}).get("loramesh.dev/expires-at")
+        if exp is None:
+            print(f"{name}: no expiry set, keeping"); continue
+        left = float(exp) - now
+        if left <= 0:
+            call("DELETE", f"/api/v1/namespaces/{name}")
+            print(f"{name}: EXPIRED {int(-left)} s ago -> deleted")
+        else:
+            print(f"{name}: {int(left // 60)} min left")
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: demo-reaper
+  namespace: demo-reaper
+spec:
+  schedule: "*/2 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        spec:
+          serviceAccountName: reaper
+          restartPolicy: Never
+          containers:
+            - name: reap
+              image: loramesh-gateway:dev
+              imagePullPolicy: IfNotPresent
+              command: ["python", "/scripts/reap.py"]
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {memory: 128Mi}
+              volumeMounts: [{name: script, mountPath: /scripts}]
+          volumes:
+            - name: script
+              configMap: {name: reaper-script}

@@ -1,0 +1,16 @@
+# Extra values for a LoRAMesh copy running INSIDE a demo user's vCluster (layered after values-kind.yaml).
+# A fresh virtual cluster has no KEDA, Prometheus Operator or metrics-server, so those features are off,
+# and each demo is kept small: 1 worker + 1 gateway.
+autoscaling:
+  enabled: false        # no KEDA CRDs inside the virtual cluster -> fixed replicas
+monitoring:
+  serviceMonitor:
+    enabled: false      # no Prometheus Operator CRDs inside
+worker:
+  replicas: 1
+  pdb:
+    enabled: false      # a PDB with minAvailable 1 on a single replica would block every eviction
+gateway:
+  replicas: 1
+  hpa:
+    enabled: false      # no metrics-server inside
