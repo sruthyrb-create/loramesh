@@ -39,5 +39,6 @@ patches:
   - target: {kind: ScaledObject, name: loramesh-worker}
     patch: |-
       - {op: remove, path: /spec/triggers/2}
+      - {op: replace, path: /spec/minReplicaCount, value: 2}
       - {op: replace, path: /spec/maxReplicaCount, value: 3}
       - {op: replace, path: /spec/triggers/0/metadata/threshold, value: "4"}

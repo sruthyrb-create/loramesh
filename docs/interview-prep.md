@@ -247,3 +247,12 @@ Production uses a unique tag per build (version or git commit).
 
 **Observed:** zero-downtime rolling update (`maxUnavailable: 0`): the old pod was removed only after the new one passed
 readiness; first request routed `affinity` (adapter not yet resident), served by the worker pod by name.
+
+**26. Deleting the only worker caused a 16-second outage — fixed with 2 replicas**
+- *Test:* delete the worker pod while a 480-token stream + 3 req/s background traffic run through the gateway.
+- *1 replica:* the stream finished (preStop drain worked, delete took 8.7 s), but 49/130 background requests (38%) got 503.
+  Window ≈ new pod readiness (~11 s) + gateway DNS re-discovery (≤5 s).
+- *2 replicas (KEDA minReplicaCount 2):* 130/130 OK, 1 transparent `retry:503`, stream finished.
+- *Lessons:* draining is only safe if another replica can take new traffic. A PodDisruptionBudget protects against
+  evictions (node drains), not `kubectl delete pod`. A live `kubectl patch` is configuration drift until it's committed
+  to Git (the reason GitOps / Argo CD exists). On GPUs, min replicas is a cost-vs-availability decision.
