@@ -23,7 +23,6 @@ metadata:
   name: loramesh-worker
   labels: {app.kubernetes.io/name: loramesh-worker, app.kubernetes.io/part-of: loramesh}
 spec:
-  replicas: 1                      # KEDA owns this number once the ScaledObject exists
   revisionHistoryLimit: 3
   strategy:
     type: RollingUpdate

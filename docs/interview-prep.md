@@ -256,3 +256,8 @@ readiness; first request routed `affinity` (adapter not yet resident), served by
 - *Lessons:* draining is only safe if another replica can take new traffic. A PodDisruptionBudget protects against
   evictions (node drains), not `kubectl delete pod`. A live `kubectl patch` is configuration drift until it's committed
   to Git (the reason GitOps / Argo CD exists). On GPUs, min replicas is a cost-vs-availability decision.
+
+**27. `kubectl apply` fought the autoscaler**
+- *Symptom:* applying an unrelated change reported `deployment ... configured`: the manifest's `replicas: 1` reset KEDA's
+  replica count, briefly dropping back to the single-worker setup that caused the outage in #26.
+- *Fix:* removed `replicas` from the Deployment manifest; when an HPA/KEDA manages scaling, it must be the only owner of that field.
