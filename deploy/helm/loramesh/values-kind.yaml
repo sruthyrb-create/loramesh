@@ -10,6 +10,7 @@ config:
   LORA_TARGETS: "q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj"
   QUANTIZATION: ""
   MAX_BATCH: "8"
+  MAX_QUEUE: "16"
   MAX_SEQ_LEN: "512"
   ENABLE_FAULT_INJECTION: "1"
 
