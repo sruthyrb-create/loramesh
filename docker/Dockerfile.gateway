@@ -1,0 +1,11 @@
+# The gateway needs no torch and no GPU: a small, fast-starting image that scales on CPU.
+FROM python:3.12-slim
+WORKDIR /app
+COPY requirements-gateway.txt .
+RUN pip install --no-cache-dir -r requirements-gateway.txt
+COPY loramesh/__init__.py loramesh/router.py loramesh/gateway.py loramesh/
+ENV PYTHONUNBUFFERED=1 PORT=8080
+EXPOSE 8080
+RUN useradd -u 1000 app
+USER 1000
+CMD ["python", "-m", "loramesh.gateway"]

@@ -1,0 +1,72 @@
+# Metrics plumbing + KEDA autoscaling.  Guide: docs/06-kubernetes-autoscaling.md
+#
+#  worker /metrics --(ServiceMonitor)--> Prometheus <--(PromQL every 10s)-- KEDA --> HPA --> Deployment.replicas
+#  dcgm-exporter (GPU Operator) ---------^
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: loramesh-worker
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: loramesh-worker}
+  endpoints:
+    - {port: http, path: /metrics, interval: 5s}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: loramesh-gateway
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: loramesh-gateway}
+  endpoints:
+    - {port: http, path: /metrics, interval: 5s}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: loramesh-worker
+spec:
+  scaleTargetRef: {name: loramesh-worker}
+  minReplicaCount: 1
+  maxReplicaCount: 4
+  pollingInterval: 10            # seconds between KEDA queries
+  cooldownPeriod: 300            # only used when scaling to/from zero
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:                 # GPUs take minutes to come up: react immediately
+          stabilizationWindowSeconds: 0
+          policies: [{type: Pods, value: 2, periodSeconds: 60}]
+        scaleDown:               # ...but be slow to give them back (avoid flapping)
+          stabilizationWindowSeconds: 300
+          policies: [{type: Pods, value: 1, periodSeconds: 120}]
+  # HPA computes a desired replica count PER trigger and takes the MAX.
+  triggers:
+    # 1) Work in the system per replica (AverageValue): desired = ceil(total_in_flight / 6)
+    - type: prometheus
+      name: inflight-per-replica
+      metadata:
+        serverAddress: http://kps-kube-prometheus-prometheus.monitoring.svc:9090
+        query: sum(loramesh_queue_depth{namespace="loramesh"}) + sum(loramesh_running_requests{namespace="loramesh"})
+        threshold: "6"
+    # 2) User-facing latency SLO (Value): desired = ceil(replicas * p95_ttft / 1.0s)
+    - type: prometheus
+      name: ttft-p95
+      metricType: Value
+      metadata:
+        serverAddress: http://kps-kube-prometheus-prometheus.monitoring.svc:9090
+        query: histogram_quantile(0.95, sum by (le) (rate(loramesh_ttft_seconds_bucket{namespace="loramesh"}[2m])))
+        threshold: "1.0"
+        ignoreNullValues: "true"   # no traffic -> NaN -> treat as 0
+    # 3) Hardware saturation from DCGM (Value): desired = ceil(replicas * avg_util / 80)
+    #    dcgm-exporter labels each GPU with the pod using it; Prometheus renames its `namespace`
+    #    label to `exported_namespace` (verify in Prometheus: DCGM_FI_DEV_GPU_UTIL)
+    - type: prometheus
+      name: gpu-util
+      metricType: Value
+      metadata:
+        serverAddress: http://kps-kube-prometheus-prometheus.monitoring.svc:9090
+        query: avg(DCGM_FI_DEV_GPU_UTIL{exported_namespace="loramesh"})
+        threshold: "80"
+        ignoreNullValues: "true"

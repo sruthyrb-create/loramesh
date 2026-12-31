@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+artifacts/
+logs/
+results/*.json
+.pytest_cache/
+adapters/
+data/

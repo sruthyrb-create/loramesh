@@ -1,0 +1,17 @@
+# Llama 3 8B on one GPU per pod.
+#   T4 (16 GB, no bf16): QUANTIZATION=nf4, DTYPE=float16   <- default below
+#   L4 / A10G (24 GB):  QUANTIZATION="" (bf16 weights ≈16 GB) and LORA_SLOTS/MAX_BATCH down to fit KV cache
+# Memory budget math: docs/02-quantization-and-gpu-kernels.md
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../../base]
+images:
+  - {name: ghcr.io/sruthyrb-create/loramesh-worker, newTag: "0.1.0"}
+  - {name: ghcr.io/sruthyrb-create/loramesh-gateway, newTag: "0.1.0"}
+patches:
+  - target: {kind: ConfigMap, name: loramesh-config}
+    patch: |-
+      - {op: replace, path: /data/MODEL, value: "meta-llama/Meta-Llama-3-8B"}
+      - {op: replace, path: /data/QUANTIZATION, value: "nf4"}
+      - {op: add, path: /data/DTYPE, value: "float16"}
+      - {op: replace, path: /data/PRELOAD_ADAPTERS, value: ""}

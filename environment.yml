@@ -1,0 +1,19 @@
+# Project environment for loramesh (follows the shared-env template; see docs/09-running-on-your-laptop.md)
+#   conda env create -f environment.yml     then:  bash scripts/setup_wsl.sh
+# Conda installs only packages that do NOT depend on torch. GPU torch and the torch-dependent
+# packages (transformers, peft, bitsandbytes) are installed by pip in setup_wsl.sh, torch FIRST,
+# so pip sees it is already satisfied and never swaps in a different build.
+name: loramesh
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - numpy
+  - pyyaml
+  - pytest
+  - fastapi
+  - uvicorn
+  - httpx
+  - prometheus_client
+  - safetensors

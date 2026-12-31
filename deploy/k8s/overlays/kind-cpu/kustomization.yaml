@@ -1,0 +1,43 @@
+# Laptop cluster (kind/minikube), no GPU: tiny model + 3 adapters baked into the demo image.
+#   docker build -f docker/Dockerfile.cpu-demo -t loramesh-worker-cpu:dev .
+#   docker build -f docker/Dockerfile.gateway  -t loramesh-gateway:dev .
+#   kind load docker-image loramesh-worker-cpu:dev loramesh-gateway:dev --name loramesh
+#   kubectl apply -k deploy/k8s/overlays/kind-cpu
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [../../base]
+images:
+  - {name: ghcr.io/sruthyrb-create/loramesh-worker, newName: loramesh-worker-cpu, newTag: dev}
+  - {name: ghcr.io/sruthyrb-create/loramesh-gateway, newName: loramesh-gateway, newTag: dev}
+patches:
+  - target: {kind: ConfigMap, name: loramesh-config}
+    patch: |-
+      - {op: replace, path: /data/MODEL, value: "/app/artifacts/tiny-llama"}
+      - {op: replace, path: /data/ADAPTER_DIR, value: "/app/artifacts/adapters"}
+      - {op: replace, path: /data/LORA_SLOTS, value: "2"}
+      - {op: replace, path: /data/LORA_TARGETS, value: "q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj"}
+      - {op: replace, path: /data/QUANTIZATION, value: ""}
+      - {op: replace, path: /data/MAX_BATCH, value: "8"}
+      - {op: replace, path: /data/MAX_SEQ_LEN, value: "512"}
+      - {op: add, path: /data/ENABLE_FAULT_INJECTION, value: "1"}
+  - target: {kind: Deployment, name: loramesh-worker}
+    patch: |-
+      - {op: remove, path: /spec/template/spec/nodeSelector}
+      - {op: remove, path: /spec/template/spec/tolerations}
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 500m, memory: 1Gi}, limits: {memory: 2Gi}}
+      - {op: replace, path: /spec/template/spec/containers/0/startupProbe/failureThreshold, value: 30}
+      - {op: remove, path: /spec/template/spec/containers/0/volumeMounts/0}
+      - {op: remove, path: /spec/template/spec/volumes/0}
+  - target: {kind: PersistentVolumeClaim, name: loramesh-adapters}
+    patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: {name: loramesh-adapters}
+  - target: {kind: ScaledObject, name: loramesh-worker}
+    patch: |-
+      - {op: remove, path: /spec/triggers/2}
+      - {op: replace, path: /spec/maxReplicaCount, value: 3}
+      - {op: replace, path: /spec/triggers/0/metadata/threshold, value: "4"}

@@ -1,0 +1,113 @@
+# One pod = one model replica = one GPU.  Guide: docs/06-kubernetes-autoscaling.md
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loramesh-config
+data:
+  MODEL: "meta-llama/Meta-Llama-3-8B"
+  ADAPTER_DIR: "/adapters"
+  LORA_SLOTS: "8"
+  LORA_MAX_RANK: "16"
+  LORA_TARGETS: "q_proj,k_proj,v_proj,o_proj"
+  QUANTIZATION: "nf4"
+  MAX_BATCH: "16"
+  MAX_SEQ_LEN: "2048"
+  MAX_QUEUE: "64"
+  PRELOAD_ADAPTERS: ""
+  LIVENESS_STALL_S: "60"
+  GRACEFUL_SHUTDOWN_S: "30"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: loramesh-worker
+  labels: {app.kubernetes.io/name: loramesh-worker, app.kubernetes.io/part-of: loramesh}
+spec:
+  replicas: 1                      # KEDA owns this number once the ScaledObject exists
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}   # never drop below current capacity during a rollout
+  selector:
+    matchLabels: {app.kubernetes.io/name: loramesh-worker}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: loramesh-worker, app.kubernetes.io/part-of: loramesh}
+    spec:
+      terminationGracePeriodSeconds: 200   # > preStop (settle 3 + drain 150) + uvicorn graceful shutdown (30)
+      nodeSelector:
+        nvidia.com/gpu.present: "true"     # label set by GPU Feature Discovery (part of the GPU Operator)
+      tolerations:
+        - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}   # GPU node pools are usually tainted
+      containers:
+        - name: worker
+          image: ghcr.io/sruthyrb-create/loramesh-worker:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8000}]
+          envFrom: [{configMapRef: {name: loramesh-config}}]
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: HF_TOKEN               # Llama weights are gated on the HF Hub
+              valueFrom: {secretKeyRef: {name: hf-token, key: token, optional: true}}
+          resources:
+            requests: {cpu: "4", memory: 24Gi, nvidia.com/gpu: 1}
+            limits: {memory: 32Gi, nvidia.com/gpu: 1}   # GPUs are integer, non-overcommittable resources
+          # startup: model download + load can take minutes; liveness/readiness wait until this passes
+          startupProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+            failureThreshold: 90           # 15 minutes
+          readinessProbe:                  # failing => removed from Service endpoints (gateway stops routing)
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            failureThreshold: 2
+          livenessProbe:                   # failing => kubelet restarts the container (OOM storm, wedged CUDA)
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          lifecycle:
+            preStop:                       # runs BEFORE SIGTERM: stop admitting, let streams finish
+              exec: {command: ["python", "-m", "loramesh.drain", "--port", "8000", "--timeout", "150"]}
+          volumeMounts:
+            - {name: adapters, mountPath: /adapters, readOnly: true}
+            - {name: model-cache, mountPath: /models}
+            - {name: dshm, mountPath: /dev/shm}
+      volumes:
+        - name: adapters
+          persistentVolumeClaim: {claimName: loramesh-adapters, readOnly: true}
+        - name: model-cache                # per-pod download cache; see docs/05 for node-local / PVC caching
+          emptyDir: {sizeLimit: 40Gi}
+        - name: dshm                       # PyTorch uses shared memory; the container default (64Mi) is too small
+          emptyDir: {medium: Memory, sizeLimit: 2Gi}
+---
+# Headless Service: DNS returns one A record per READY pod -> the gateway discovers workers from it.
+# Prometheus also scrapes pods through it (ServiceMonitor below).
+apiVersion: v1
+kind: Service
+metadata:
+  name: loramesh-worker-headless
+  labels: {app.kubernetes.io/name: loramesh-worker}
+spec:
+  clusterIP: None
+  selector: {app.kubernetes.io/name: loramesh-worker}
+  ports: [{name: http, port: 8000, targetPort: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: loramesh-worker
+spec:
+  minAvailable: 1                  # voluntary evictions (node drains, upgrades) keep one replica serving
+  selector:
+    matchLabels: {app.kubernetes.io/name: loramesh-worker}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: loramesh-adapters
+spec:
+  accessModes: [ReadOnlyMany]      # many worker pods mount the same adapter library (EFS / Filestore / NFS)
+  resources:
+    requests: {storage: 20Gi}
