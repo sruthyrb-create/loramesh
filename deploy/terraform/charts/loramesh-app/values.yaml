@@ -1,0 +1,7 @@
+name: loramesh
+repoURL: https://github.com/sruthyrb-create/loramesh.git
+targetRevision: main
+chartPath: deploy/helm/loramesh
+valueFiles: [values-kind.yaml]
+releaseName: loramesh           # Helm release name inside the cluster -> resource names loramesh-*
+destinationNamespace: loramesh

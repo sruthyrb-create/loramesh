@@ -1,0 +1,5 @@
+apiVersion: v2
+name: loramesh-app
+description: The Argo CD Application that deploys LoRAMesh from Git (installed by Terraform)
+type: application
+version: 0.1.0

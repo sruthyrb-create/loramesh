@@ -1,0 +1,28 @@
+# Argo CD watches the Git repo; whatever is committed under chartPath (+ valueFiles) is what runs.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ .Values.name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  project: default
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: {{ .Values.chartPath }}
+    helm:
+      releaseName: {{ .Values.releaseName }}
+      valueFiles:
+        {{- toYaml .Values.valueFiles | nindent 8 }}
+      valuesObject:
+        tests:
+          enabled: false        # `helm test` hooks are for manual runs, not continuous sync
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Values.destinationNamespace }}
+  syncPolicy:
+    automated:
+      prune: true               # delete resources that were removed from Git
+      selfHeal: true            # undo manual changes made in the cluster (drift)
+    syncOptions:
+      - CreateNamespace=true
