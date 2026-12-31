@@ -112,3 +112,19 @@ resource "helm_release" "loramesh_app" {
     targetRevision = var.target_revision
   })]
 }
+
+# metrics-server: CPU/memory metrics for `kubectl top` and CPU-based HPAs (the gateway HPA).
+# kind's kubelets use self-signed certificates, so skip TLS verification (local clusters only).
+resource "helm_release" "metrics_server" {
+  name       = "metrics-server"
+  repository = "https://kubernetes-sigs.github.io/metrics-server/"
+  chart      = "metrics-server"
+  version    = "X.Y.Z"
+  namespace  = "kube-system"
+  timeout    = 300
+  depends_on = [kind_cluster.this]
+
+  values = [yamlencode({
+    args = ["--kubelet-insecure-tls"]
+  })]
+}

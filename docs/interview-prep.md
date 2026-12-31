@@ -326,3 +326,12 @@ readiness; first request routed `affinity` (adapter not yet resident), served by
 - Changed MAX_QUEUE 64 → 16 in values-kind.yaml (the overload-test fix) → `git push` → workers rolled automatically within 30 s.
 - Self-heal: `kubectl patch` set MAX_QUEUE=999 → reverted to 16 within 20 s (tested twice). Fixes the drift problem from #26.
 - Terraform builds the platform (created once, destroyed whole); Argo CD owns the app (changes often, continuously reconciled).
+
+**37. Argo CD reported the app Degraded — its health check surfaced a real gap**
+- App `Synced` but `Degraded`; per-resource health was empty (Argo CD 3.x no longer stores it in the Application status),
+  so I read `.status.health`: "Caused by HorizontalPodAutoscaler loramesh-gateway".
+- HPA condition: ScalingActive=False, FailedGetResourceMetric: `metrics.k8s.io` not found. kind ships without metrics-server,
+  so the CPU-based gateway HPA could never scale (the `cpu: <unknown>` noted in #25).
+- Fix: added metrics-server as one more `helm_release` in Terraform (`--kubelet-insecure-tls`, local only). `plan`: 1 to add,
+  0 to change — only the new piece was created. Result: `kubectl top` works, HPA `cpu: 4%/70%`, Argo CD `Synced Healthy`.
+- Lesson: a health dashboard is only useful if it's accurate; here it turned a quiet `<unknown>` into a visible red status.
