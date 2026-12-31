@@ -309,3 +309,20 @@ readiness; first request routed `affinity` (adapter not yet resident), served by
 - Worker shed one request per OOM, cut its batch size to 1 (AIMD), marked itself unhealthy → readiness false (gateway stopped
   routing to it) → liveness failed 3x10 s → kubelet restarted it → ready again ~45 s after the fault.
 - Only the 3 deliberately shed requests failed; the other worker served everything else.
+
+## 9. Terraform + Argo CD (deploy/terraform, docs/11)
+
+**35. The whole platform from one `terraform apply`**
+- Providers tehcyx/kind 0.13.0 + hashicorp/helm 3.3.0 (v3 syntax: `kubernetes = {...}` attribute). Resources: kind cluster,
+  `terraform_data` + local-exec to `kind load` images, Helm releases for kube-prometheus-stack 97.3.1, KEDA 2.21.2, Argo CD 10.21.2,
+  and a tiny local chart holding the Argo CD Application (a raw manifest would fail at plan time: its CRD doesn't exist yet).
+- Deleted the hand-built cluster, then `terraform apply`: 6 resources in ~8 min, `validate` passed first time. Independent
+  resources ran in parallel (image loading slowed to 5.5 min competing for CPU/disk).
+- Pinned the chart versions after the first apply → `plan`: no changes (idempotent). Lock file committed; state file git-ignored
+  (it contains cluster credentials).
+
+**36. GitOps with Argo CD: Git is the only way to change the system**
+- Argo CD deployed LoRAMesh from GitHub (deploy/helm/loramesh + values-kind.yaml); no manual `helm install`.
+- Changed MAX_QUEUE 64 → 16 in values-kind.yaml (the overload-test fix) → `git push` → workers rolled automatically within 30 s.
+- Self-heal: `kubectl patch` set MAX_QUEUE=999 → reverted to 16 within 20 s (tested twice). Fixes the drift problem from #26.
+- Terraform builds the platform (created once, destroyed whole); Argo CD owns the app (changes often, continuously reconciled).
