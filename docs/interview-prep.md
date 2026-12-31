@@ -278,3 +278,10 @@ readiness; first request routed `affinity` (adapter not yet resident), served by
   and the metric fell to 0. Port-forward is a debug tool; load tests should run inside the cluster against the Service.
 - The traffic that did get through: TTFT p50 21 ms, 1.5 in-flight per worker → below the scale threshold. Choosing the
   threshold needs a measured sweep between "too light" (8 rps x 60 tok) and "far too heavy" (25 rps x 200 tok).
+
+**31. Clean autoscaling run with in-cluster load generation**
+- Load generator run as a temporary pod against the gateway Service (`kubectl run -i --rm ... python - < loadtest.py`), no tunnel.
+- 10 req/s x ~116 tokens for 90 s: 683/683 OK, 0 errors; scaled 2 → 3 (new pod served traffic); 789 tok/s (vs 623 through port-forward).
+- TTFT p50 138 ms but p99 24 s: offered ~1,160 tok/s vs ~790 capacity, so a queue built while the 3rd replica came up.
+  The p50/p99 gap is the cost of scale-up lag; fixes: scale earlier (lower threshold), keep warm headroom, or more max replicas.
+- Client-side inter-token latency showed 0.04 ms p50 because the proxy coalesces SSE chunks; use the worker's own ITL histogram.
