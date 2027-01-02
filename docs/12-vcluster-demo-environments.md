@@ -58,3 +58,10 @@ bash scripts/demo_env.sh shell alice        # interactive shell there (Ctrl+D to
 bash scripts/demo_env.sh delete alice       # remove now
 kubectl -n demo-reaper logs job/<latest>    # what the reaper decided
 ```
+
+## 5. Measured on the laptop (kind, vCluster 0.38.1)
+- `create`: virtual cluster up in ~2–3 min; LoRAMesh installed and ready inside it; `helm test` Succeeded in 3 s
+- Isolation: inside, the user sees only default, kube-*, loramesh (no host namespaces or pods)
+- One environment uses requests 970m CPU / 1.6 GB memory, limits 6.8 GB, 4 pods → quota set to 10 Gi limits
+- Expiry: reaper deleted an expired environment in a 4 s job (`EXPIRED 106254 s ago -> deleted`)
+- Lessons: interview-prep #38 (control plane counts against the quota), #39 (check the reaper itself is running)

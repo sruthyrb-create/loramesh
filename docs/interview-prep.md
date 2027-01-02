@@ -335,3 +335,16 @@ readiness; first request routed `affinity` (adapter not yet resident), served by
 - Fix: added metrics-server as one more `helm_release` in Terraform (`--kubelet-insecure-tls`, local only). `plan`: 1 to add,
   0 to change — only the new piece was created. Result: `kubectl top` works, HPA `cpu: 4%/70%`, Argo CD `Synced Healthy`.
 - Lesson: a health dashboard is only useful if it's accurate; here it turned a quiet `<unknown>` into a visible red status.
+
+### 38. The virtual cluster's own control plane counts against the user's quota
+- **Symptom:** `demo_env.sh create alice` timed out; the gateway returned 503 and the worker pod never existed on the host.
+- **Evidence:** in the virtual cluster, a `SyncError` event: `exceeded quota: demo-quota, requested: limits.memory=2Gi, used: limits.memory=4778Mi, limited: limits.memory=6Gi`.
+- **Cause:** vCluster runs every pod (its own control plane, CoreDNS, then our app) as a real pod in the host namespace, so they all draw on one quota. The control plane plus CoreDNS plus the gateway had already used 4.7 GB of the 6 GB memory-limit budget.
+- **Fix:** limits.memory 6Gi → 10Gi. Measured full environment: requests 970m CPU / 1.6 GB memory, limits 6.8 GB, 4 pods.
+- **Lesson:** size a tenant quota for the platform overhead plus the app, and read the quota's Used column. Requests are what's actually reserved; limits are only ceilings.
+
+### 39. An expiry that never ran: the reaper was never installed
+- **Symptom:** a 15-minute demo environment was still alive 29 hours later.
+- **Cause:** the one-time `demo_env.sh setup` step was skipped, so no CronJob existed (`kubectl -n demo-reaper get jobs` → none).
+- **Fix/proof:** ran setup; the first job (4 s) logged `demo-alice: EXPIRED 106254 s ago -> deleted`.
+- **Lesson:** a cleanup mechanism needs its own health check. The runbook now checks that the CronJob exists and that its last run is recent.
